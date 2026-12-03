@@ -21,6 +21,9 @@ class LLMResponse:
 class LLMError(Exception):
     """Base error for all LLM failures."""
 
+class RetryableLLMError(LLMError):
+    """LLM errors that are safe to retry (429, 5xx, timeout)."""
+
 
 class OpenAICompatibleProvider:
     """Works with any OpenAI-compatible gateway (Hugging Face, etc.)."""
@@ -41,19 +44,29 @@ class OpenAICompatibleProvider:
 
         try:
             resp = httpx.post(
-            f"{self.base_url}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                 "Content-Type": "application/json",
-                "User-Agent": "text-explorer/0.2.0",  
-            },
-             json={"model": self.model, "messages": messages},
-             timeout=timeout,
-        )
+                f"{self.base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "text-explorer/0.3.0",
+                },
+                json={"model": self.model, "messages": messages},
+                timeout=timeout,
+            )
             resp.raise_for_status()
+        except httpx.TimeoutException as e:
+            raise RetryableLLMError(f"timeout: {e}") from e
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status == 429 or status >= 500:
+                raise RetryableLLMError(
+                    f"retryable HTTP {status}: {e.response.text[:200]}"
+                ) from e
+            raise LLMError(
+                f"HTTP {status}: {e.response.text[:200]}"
+            ) from e
         except httpx.HTTPError as e:
-            error_detail = e.response.text if hasattr(e, 'response') else str(e)
-            raise LLMError(f"HTTP error: {e}. Detail: {error_detail}") from e
+            raise LLMError(f"HTTP error: {e}") from e
 
         data = resp.json()
         return LLMResponse(

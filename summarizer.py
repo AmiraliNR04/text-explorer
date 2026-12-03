@@ -2,7 +2,8 @@
 
 import json
 
-from llm import get_provider, LLMError
+from llm import get_provider, LLMError, RetryableLLMError
+from retry import retry
 
 
 SYSTEM_PROMPT = """You are a precise text summarizer.
@@ -14,6 +15,12 @@ Rules:
 - sentiment must be exactly one of: positive, negative, neutral."""
 
 
+@retry(times=3, delay=1.0, backoff=2.0, exceptions=(RetryableLLMError,))
+def _call_llm(provider, prompt: str, system: str):
+    """Internal: call LLM with retry on transient errors only."""
+    return provider.complete(prompt=prompt, system=system)
+
+
 def summarize(text: str, provider=None, max_chars: int = 4000) -> dict:
     """Summarize text in a single LLM call.
 
@@ -22,7 +29,6 @@ def summarize(text: str, provider=None, max_chars: int = 4000) -> dict:
     if not text or not text.strip():
         raise ValueError("cannot summarize empty text")
 
-    # truncate to avoid token limits
     if len(text) > max_chars:
         text = text[:max_chars] + "..."
 
@@ -35,11 +41,10 @@ Text:
 {text}"""
 
     try:
-        response = provider.complete(prompt=prompt, system=SYSTEM_PROMPT)
+        response = _call_llm(provider, prompt, SYSTEM_PROMPT)
     except LLMError as e:
         raise LLMError(f"summarization failed: {e}") from e
 
-    # LLM might wrap JSON in ```json ... ``` even when told not to
     raw = response.text.strip()
     if raw.startswith("```"):
         raw = raw.split("```")[1]
