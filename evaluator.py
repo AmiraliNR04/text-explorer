@@ -44,18 +44,40 @@ def compute_relevance(retrieved: list) -> float:
     return sum(r.score for r in retrieved) / len(retrieved)
 
 
+
+REFUSAL_PHRASES = [
+    "don't have enough information",
+    "do not have enough information",
+    "not enough information",
+    "i don't know",
+    "cannot answer",
+    "can't answer",
+]
+
+
+def is_refusal(answer: str) -> bool:
+    """True if the answer is a refusal ('I don't know')."""
+    lower = answer.lower()
+    return any(phrase in lower for phrase in REFUSAL_PHRASES)
+
+
+
+
+
 def compute_faithfulness(answer: str, context: str) -> float:
     """Fraction of answer content-words that appear in the context.
 
-    Approximation — not a perfect judge, but catches blatant hallucination.
+    Refusals ("I don't know") are faithful by definition — they can't hallucinate.
     """
+    if is_refusal(answer):
+        return 1.0
+
     answer_words = set(tokenize(answer))
     if not answer_words:
-        return 1.0  # "I don't know" or similar → treat as faithful
+        return 1.0
     context_words = set(tokenize(context))
     overlap = answer_words & context_words
     return len(overlap) / len(answer_words)
-
 
 def compute_hit(retrieved: list, expected_keywords: list[str]) -> bool:
     """True if ANY retrieved chunk contains ALL expected keywords (case-insensitive)."""
