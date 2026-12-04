@@ -18,7 +18,7 @@ def filtered_reader(path, keyword):
 def run_analysis(args):
     """Build the pipeline and run it once.
 
-    Returns (stats, summary_or_None, usage_or_None).
+    Returns (stats, summary, usage, rag_result).
     """
     if args.filter:
         lines = filtered_reader(args.path, args.filter)
@@ -27,6 +27,8 @@ def run_analysis(args):
 
     summary = None
     usage = None
+    rag_result = None
+
     if args.summarize:
         from summarizer import summarize
         from usage import Usage
@@ -37,9 +39,19 @@ def run_analysis(args):
         )
         summary = summarize(text_for_summary, max_chars=4000, usage=usage)
 
+    if args.ask:
+        from rag import RAG
+        text_for_rag = "\n".join(
+            filtered_reader(args.path, args.filter) if args.filter
+            else FileReader(args.path)
+        )
+        rag = RAG()
+        rag.ingest(text_for_rag)
+        rag_result = rag.ask(args.ask)
+
     analyzer = Analyzer(lines, top_n=args.top)
     stats = analyzer.analyze()
-    return stats, summary, usage
+    return stats, summary, usage, rag_result
 
 
 def format_text(stats, args):
@@ -55,7 +67,7 @@ def format_text(stats, args):
     return "\n".join(out)
 
 
-def format_json(stats, args, summary=None, usage=None):
+def format_json(stats, args, summary=None, usage=None, rag_result=None):
     data = {
         "path": args.path,
         "line_count": stats.line_count,
@@ -71,6 +83,12 @@ def format_json(stats, args, summary=None, usage=None):
             "tokens_in": usage.tokens_in,
             "tokens_out": usage.tokens_out,
             "cost_usd": round(usage.cost_usd, 6),
+        }
+    if rag_result:
+        data["rag"] = {
+            "question": args.ask,
+            "answer": rag_result["answer"],
+            "sources": rag_result["sources"],
         }
     return json.dumps(data, indent=2, ensure_ascii=False)
 
@@ -103,6 +121,25 @@ def format_usage_text(usage):
 
 
 
+def format_rag_text(rag_result):
+    out = []
+    out.append("\n=== answer ===")
+    out.append(rag_result["answer"])
+    if rag_result.get("sources"):
+        out.append("\n=== sources ===")
+        for src in rag_result["sources"]:
+            out.append(
+                f"  [chunk {src['chunk']}] score={src['score']} "
+                f"({src['start']}-{src['end']})"
+            )
+            out.append(f"    {src['preview']!r}")
+    return "\n".join(out)
+
+
+
+
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Analyze text files in a single pass, lazily.",
@@ -118,13 +155,15 @@ def main():
                         help="disable timing output")
     parser.add_argument("--summarize", action="store_true",
                         help="summarize the file content with an LLM")
+    parser.add_argument("--ask", type=str, default=None,
+                        help="ask a question about the file content")
     args = parser.parse_args()
 
     timer = nullcontext() if args.no_timing else timed_block("total")
 
     try:
         with timer:
-            stats, summary, usage = run_analysis(args)
+            stats, summary, usage, rag_result = run_analysis(args)
     except FileNotFoundError:
         print(f"error: file not found: {args.path}", file=sys.stderr)
         return 1
@@ -139,13 +178,15 @@ def main():
     
     
     if args.format == "json":
-        print(format_json(stats, args, summary, usage))
+        print(format_json(stats, args, summary, usage, rag_result))
     else:
         print(format_text(stats, args))
         if summary:
             print(format_summary_text(summary))
         if usage:
             print(format_usage_text(usage))
+        if rag_result:
+            print(format_rag_text(rag_result))
     return 0
 
 
