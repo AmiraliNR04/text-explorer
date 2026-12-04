@@ -135,15 +135,11 @@ def main():
         print(f"error: {e}", file=sys.stderr)
         return 1
 
-    if summary:
-        if args.format == "json":
-            print(format_summary_json(summary))
-        else:
-            print(format_summary_text(summary))
+    
     
     
     if args.format == "json":
-        print(format_json(stats, args, summary))
+        print(format_json(stats, args, summary, usage))
     else:
         print(format_text(stats, args))
         if summary:
