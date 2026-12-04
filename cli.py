@@ -18,28 +18,28 @@ def filtered_reader(path, keyword):
 def run_analysis(args):
     """Build the pipeline and run it once.
 
-    Returns (stats, summary_or_None).
+    Returns (stats, summary_or_None, usage_or_None).
     """
     if args.filter:
         lines = filtered_reader(args.path, args.filter)
     else:
         lines = FileReader(args.path)
 
-    # collect text for summarization only if requested
-    # (single pass: we already iterate once for stats)
     summary = None
+    usage = None
     if args.summarize:
         from summarizer import summarize
-        # read the file again for summarization (only if requested)
+        from usage import Usage
+        usage = Usage()
         text_for_summary = "\n".join(
             filtered_reader(args.path, args.filter) if args.filter
             else FileReader(args.path)
         )
-        summary = summarize(text_for_summary, max_chars=4000)
+        summary = summarize(text_for_summary, max_chars=4000, usage=usage)
 
     analyzer = Analyzer(lines, top_n=args.top)
     stats = analyzer.analyze()
-    return stats, summary
+    return stats, summary, usage
 
 
 def format_text(stats, args):
@@ -55,7 +55,7 @@ def format_text(stats, args):
     return "\n".join(out)
 
 
-def format_json(stats, args, summary=None):
+def format_json(stats, args, summary=None, usage=None):
     data = {
         "path": args.path,
         "line_count": stats.line_count,
@@ -65,6 +65,13 @@ def format_json(stats, args, summary=None):
     }
     if summary:
         data["summary"] = summary
+    if usage:
+        data["usage"] = {
+            "calls": usage.calls,
+            "tokens_in": usage.tokens_in,
+            "tokens_out": usage.tokens_out,
+            "cost_usd": round(usage.cost_usd, 6),
+        }
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
@@ -82,6 +89,17 @@ def format_summary_text(summary):
 def format_summary_json(summary):
     return json.dumps({"summary": summary}, indent=2, ensure_ascii=False)
 
+
+
+
+def format_usage_text(usage):
+    out = []
+    out.append("\n=== usage ===")
+    out.append(f"calls:      {usage.calls}")
+    out.append(f"tokens in:  {usage.tokens_in:,}")
+    out.append(f"tokens out: {usage.tokens_out:,}")
+    out.append(f"cost:       ${usage.cost_usd:.6f}")
+    return "\n".join(out)
 
 
 
@@ -106,7 +124,7 @@ def main():
 
     try:
         with timer:
-            stats, summary = run_analysis(args)
+            stats, summary, usage = run_analysis(args)
     except FileNotFoundError:
         print(f"error: file not found: {args.path}", file=sys.stderr)
         return 1
@@ -125,9 +143,13 @@ def main():
     
     
     if args.format == "json":
-        print(format_json(stats, args))
+        print(format_json(stats, args, summary))
     else:
         print(format_text(stats, args))
+        if summary:
+            print(format_summary_text(summary))
+        if usage:
+            print(format_usage_text(usage))
     return 0
 
 

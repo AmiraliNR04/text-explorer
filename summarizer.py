@@ -1,9 +1,10 @@
 """Summarize text using an LLM. Returns structured output."""
 
-import json
 
+import json 
 from llm import get_provider, LLMError, RetryableLLMError
 from retry import retry
+from usage import Usage, estimate_cost
 
 
 SYSTEM_PROMPT = """You are a precise text summarizer.
@@ -21,10 +22,11 @@ def _call_llm(provider, prompt: str, system: str):
     return provider.complete(prompt=prompt, system=system)
 
 
-def summarize(text: str, provider=None, max_chars: int = 4000) -> dict:
+def summarize(text: str, provider=None, max_chars: int = 4000,
+              usage: Usage = None) -> dict:
     """Summarize text in a single LLM call.
 
-    Returns a dict with keys: summary, key_points, sentiment.
+    If `usage` is provided, it's updated in place (accumulator).
     """
     if not text or not text.strip():
         raise ValueError("cannot summarize empty text")
@@ -44,6 +46,11 @@ Text:
         response = _call_llm(provider, prompt, SYSTEM_PROMPT)
     except LLMError as e:
         raise LLMError(f"summarization failed: {e}") from e
+
+    # accumulate usage (single-pass — no storing every call)
+    if usage is not None:
+        cost = estimate_cost(response.model, response.tokens_in, response.tokens_out)
+        usage.add(response.tokens_in, response.tokens_out, cost)
 
     raw = response.text.strip()
     if raw.startswith("```"):
