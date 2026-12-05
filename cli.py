@@ -54,7 +54,12 @@ def run_analysis(args):
         from agent_loop import Agent
         from tools import build_registry
         registry = build_registry(args.path)
-        agent = Agent(registry, max_iterations=5, file_path=args.path)
+        agent = Agent(
+            registry,
+            max_iterations=5,
+            file_path=args.path,
+            timeout_seconds=60.0,   
+        )
         agent_result = agent.run(args.agent)
 
     analyzer = Analyzer(lines, top_n=args.top)

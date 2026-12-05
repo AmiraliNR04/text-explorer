@@ -1,8 +1,7 @@
 # Text Explorer
 
-A single-pass CLI text analyzer with **LLM summarization** and
-**RAG-powered Q&A**. Reads files lazily, computes stats in one pass,
-summarizes and answers questions about documents — with cost tracking.
+A single-pass CLI text analyzer with **LLM summarization**,
+**RAG-powered Q&A**, and a **multi-step Agent** — all with cost tracking.
 
 ## Why
 
@@ -11,11 +10,12 @@ Most text tools either:
 - **waste memory** (`readlines()` on a 5GB file), or
 - **waste time** (four passes: stats + words + top + summary), or
 - **hide LLM costs** (no token accounting), or
-- **hallucinate** (no grounding in the source)
+- **hallucinate** (no grounding in the source), or
+- **need a human** to decide which tool to use
 
 `text-explorer` does all of this in **one pass**, with **O(1) memory**,
-**per-call cost tracking**, and **RAG with citations** — so every answer
-points back to its source.
+**per-call cost tracking**, **RAG with citations**, and a **multi-step Agent**
+that picks its own tools.
 
 ## Features
 
@@ -23,9 +23,10 @@ points back to its source.
 - **Single-pass stats** — line count, word count, top words, all at once
 - **LLM summarization** — structured JSON (summary, key_points, sentiment)
 - **RAG Q&A** — ask questions, get answers with source citations
+- **Multi-step Agent** — the LLM picks which tools to call, iteratively
 - **Retry with backoff** — resilient to transient API errors
 - **Usage tracking** — token count + cost per call
-- **Offline tests** — 42 tests, mocked, run in <3 seconds
+- **Offline tests** — 68 tests, mocked, run in <3 seconds
 
 ## Install
 
@@ -44,8 +45,7 @@ cp .env.example .env
 ```
 
 Currently supported: **Cloudflare Workers AI** (OpenAI-compatible).
-See `llm.py` → `get_provider()` and `embedder.py` → `get_embedder()` for
-adding other providers.
+See `llm.py` → `get_provider()` and `embedder.py` → `get_embedder()`.
 
 ## Usage
 
@@ -65,14 +65,18 @@ python cli.py data.txt --filter error --no-timing
 # LLM summarization
 python cli.py data.txt --summarize --no-timing
 
-# RAG: ask a question about the document
-python cli.py data.txt --ask "What is this document about?" --no-timing
+# RAG: ask a question
+python cli.py data.txt --ask "What is this about?" --no-timing
 
-# Combine: stats + summary + Q&A
-python cli.py data.txt --summarize --ask "Who is the author?" --no-timing
+# Agent: multi-step, self-directed tool use
+python cli.py data.txt --agent "Summarize and analyze this file" --no-timing
 
-# Full JSON with everything
-python cli.py data.txt --summarize --ask "Who?" --format json --no-timing
+# See the agent's reasoning
+python cli.py data.txt --agent "What's important?" --verbose-agent --no-timing
+
+# Everything, as JSON
+python cli.py data.txt --summarize --ask "Who?" --agent "Explain" \
+    --format json --no-timing
 
 # Help
 python cli.py --help
@@ -112,6 +116,22 @@ Guido van Rossum created Python in 1991.
 === sources ===
   [chunk 1] score=0.85 (0-84)
     'Python was created by Guido van Rossum in 1991. It is used for AI.'
+
+=== agent answer ===
+The file is about Python, its creator Guido van Rossum (1991),
+and its use in AI and data science.
+
+(iterations: 4)
+
+=== agent reasoning ===
+
+[1] action: summarize
+    params: {'path': 'sample.txt'}
+    result: Summary: Python was created by Guido van Rossum...
+
+[2] action: analyze
+    params: {'path': 'sample.txt', 'top_n': 10}
+    result: lines: 2 words: 17 chars: 84...
 ```
 
 ## Architecture
@@ -131,6 +151,9 @@ Guido van Rossum created Python in 1991.
 | `chunker.py` | Paragraph-first chunker with word-aware overlap |
 | `rag.py` | RAG pipeline (chunk → embed → retrieve → LLM) |
 | `evaluator.py` | RAG quality metrics (relevance, faithfulness, hit) |
+| `agent.py` | Tool abstraction (`BaseTool`, `ToolRegistry`) |
+| `tools.py` | Three concrete tools (analyze, summarize, search) |
+| `agent_loop.py` | Multi-step Agent (`Agent`, `AgentStep`, `AgentResult`) |
 | `cli.py` | CLI (argparse, JSON output, exit codes) |
 
 **Key principles:**
@@ -139,7 +162,20 @@ Guido van Rossum created Python in 1991.
 - `llm.py` and `embedder.py` are provider-agnostic. Switch providers by changing `base_url` + `api_key_env`.
 - `@retry` retries only **transient** errors (429, 5xx, timeout) — never 401/400.
 - RAG returns **citations** — every answer points to its source chunks.
-- Chunker uses **word-aware overlap** — no mid-word cuts.
+- Agent uses **`max_iterations`** + **`timeout_seconds`** to prevent runaway loops.
+- Tools validate and coerce params — `'10'` becomes `10`, `top_n=1000` is rejected.
+
+## Agent design
+
+The Agent loop:
+
+1. Build a prompt with **all tool schemas** + the file path
+2. LLM responds with **JSON**: `{"action": "...", "params": {...}}`
+3. If action is a tool → execute, add result to history, loop
+4. If action is `final_answer` → return
+5. **Safety**: `max_iterations` (default 5) + `timeout_seconds` (default 120)
+
+The Agent **never** invents file paths — the prompt shows the exact path.
 
 ## Tests
 
@@ -147,24 +183,21 @@ Guido van Rossum created Python in 1991.
 python -m pytest -v
 ```
 
-**42 tests**, all mocked — **no real LLM or embedding calls** in tests.
+**68 tests**, all mocked — **no real LLM or embedding calls** in tests.
 Runs in **<3 seconds**.
 
 Covers:
 
-- Lazy reading (`test_is_lazy`)
-- Single-pass aggregation (`test_is_single_pass`)
+- Lazy reading, single-pass aggregation (`test_is_lazy`, `test_is_single_pass`)
 - Retry with backoff (`test_timed_block_logs_on_error`)
-- LLM JSON parsing (`test_summarize_happy_path`)
-- Markdown fence stripping (`test_summarize_strips_markdown_fences`)
-- Invalid JSON handling (`test_summarize_invalid_json_raises`)
-- Usage accumulation (`test_summarize_usage_accumulates`)
-- RAG pipeline (`test_rag_ask_calls_llm_with_context`)
-- RAG empty store (`test_rag_ask_empty_store`)
-- Evaluation metrics (`test_faithfulness_hallucination`, `test_hit_*`)
-- Refusal detection (`test_faithfulness_refusal_is_1`)
-- CLI exit codes (`test_cli_missing_file`)
-- JSON shape (`test_cli_json_without_summarize_has_no_summary_key`)
+- LLM JSON parsing + markdown fence stripping
+- Usage accumulation
+- RAG pipeline + empty store
+- Evaluation metrics (relevance, faithfulness, hit)
+- Refusal detection
+- Agent: multi-tool sequences, JSON recovery, path injection, error retry
+- Agent safety: timeout, coercion, validation
+- CLI: exit codes, JSON shape, `--ask`, `--agent` (all with mocks)
 
 ## RAG Evaluation
 
@@ -174,16 +207,14 @@ The `evaluator.py` module provides three offline metrics:
 - **faithfulness** — fraction of answer words that appear in the context
 - **hit** — did top-k contain the expected keywords?
 
-These are **approximate** (not LLM-as-judge), but they catch regressions
-and blatant hallucinations. Refusals ("I don't know") are treated as
-faithful by definition.
+Refusals ("I don't know") are treated as faithful by definition.
 
 ## Design notes
 
 - **Single-pass**: all stats computed in one loop. A 10GB file is read once.
 - **Lazy**: nothing is read until the first line is requested.
 - **`--filter`** changes the meaning of stats: `line_count` counts matching lines.
-- **`--summarize` / `--ask`** re-read the file (LLM needs full text — trade-off documented).
+- **`--summarize` / `--ask` / `--agent`** re-read the file (LLM needs full text — trade-off documented).
 - **Exit codes**: `0` = success, `1` = error. Errors → `stderr`, output → `stdout`.
 - **Timing → stderr** so `| jq` and pipelines stay clean.
 - **Word-aware chunking** — no mid-word cuts, overlap preserves context.
@@ -192,13 +223,14 @@ faithful by definition.
 
 - [x] Week 1: core pipeline (reader, analyzer, CLI, tests, v0.1.0)
 - [x] Week 2: LLM integration (summarizer, retry, usage, v0.2.0)
-- [x] Day 1 (W3): embedding + vector store
-- [x] Day 2 (W3): word-aware chunker
-- [x] Day 3 (W3): RAG pipeline
-- [x] Day 4 (W3): `--ask` flag
-- [x] Day 5 (W3): RAG evaluation
-- [x] Day 6 (W3): tests with mocks
-- [x] Day 7 (W3): v0.3.0
+- [x] Week 3: RAG (embedding, chunker, RAG, evaluator, v0.3.0)
+- [x] Day 1 (W4): tool abstraction
+- [x] Day 2 (W4): three concrete tools
+- [x] Day 3 (W4): agent loop
+- [x] Day 4 (W4): `--agent` flag
+- [x] Day 5 (W4): agent safety (timeout, coercion, validation)
+- [x] Day 6 (W4): full agent tests
+- [x] Day 7 (W4): v0.4.0
 
 ## License
 
