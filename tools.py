@@ -15,8 +15,22 @@ class AnalyzeTool(BaseTool):
         "top_n": "number of top words to return (default: 10)",
     }
 
-    def execute(self, path: str, top_n: int = 10) -> ToolResult:
+    def execute(self, path: str, top_n=10) -> ToolResult:
         try:
+            # Coerce top_n to int (LLM sometimes sends strings)
+            try:
+                top_n = int(top_n)
+            except (ValueError, TypeError):
+                return ToolResult(
+                    success=False, output="",
+                    error=f"top_n must be an integer, got {top_n!r}",
+                )
+            if top_n < 1 or top_n > 100:
+                return ToolResult(
+                    success=False, output="",
+                    error=f"top_n must be between 1 and 100, got {top_n}",
+                )
+
             stats = Analyzer(FileReader(path), top_n=top_n).analyze()
         except FileNotFoundError:
             return ToolResult(success=False, output="", error=f"file not found: {path}")
@@ -78,8 +92,18 @@ class SearchTool(BaseTool):
         self.rag = rag
 
     def execute(self, question: str) -> ToolResult:
+        if not question or not question.strip():
+            return ToolResult(
+                success=False, output="",
+                error="question cannot be empty",
+            )
+        if len(question) > 1000:
+            return ToolResult(
+                success=False, output="",
+                error=f"question too long ({len(question)} chars, max 1000)",
+            )
         try:
-            result = self.rag.ask(question, top_k=3)
+            result = self.rag.ask(question.strip(), top_k=3)
         except Exception as e:
             return ToolResult(success=False, output="", error=f"{type(e).__name__}: {e}")
 
