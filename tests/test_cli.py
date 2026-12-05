@@ -102,3 +102,48 @@ def test_cli_ask_with_mock(tmp_path, monkeypatch):
     result = r.ask("Who created Python?")
     assert result["answer"] == "Guido van Rossum"
     assert len(result["sources"]) >= 1
+
+
+
+def test_cli_agent_with_mock(tmp_path, monkeypatch):
+    """--agent works end-to-end with mocked LLM + tools."""
+    import json
+    from llm import LLMResponse
+
+    f = tmp_path / "doc.txt"
+    f.write_text("Python was created by Guido van Rossum in 1991.")
+
+    class MockProvider:
+        model = "mock"
+        def __init__(self):
+            self.calls = 0
+        def complete(self, prompt, system=None, timeout=60.0):
+            self.calls += 1
+            if self.calls == 1:
+                # Use json.dumps to escape Windows backslashes correctly
+                action = {
+                    "action": "analyze",
+                    "params": {"path": str(f), "top_n": 5},
+                }
+                return LLMResponse(
+                    text=json.dumps(action),
+                    model="mock", tokens_in=10, tokens_out=5,
+                )
+            return LLMResponse(
+                text=json.dumps({"action": "final_answer", "answer": "mock final answer"}),
+                model="mock", tokens_in=10, tokens_out=5,
+            )
+
+    monkeypatch.setattr("llm.get_provider", lambda *a, **kw: MockProvider())
+
+    from agent_loop import Agent
+    from tools import build_registry
+
+    registry = build_registry(str(f))
+    agent = Agent(registry, provider=MockProvider(), max_iterations=5, file_path=str(f))
+    result = agent.run("What is this?")
+
+    assert result.answer == "mock final answer"
+    assert len(result.steps) == 1
+    assert result.steps[0].action == "analyze"
+    assert result.steps[0].result.success is True

@@ -18,7 +18,7 @@ def filtered_reader(path, keyword):
 def run_analysis(args):
     """Build the pipeline and run it once.
 
-    Returns (stats, summary, usage, rag_result).
+    Returns (stats, summary, usage, rag_result, agent_result).
     """
     if args.filter:
         lines = filtered_reader(args.path, args.filter)
@@ -28,6 +28,7 @@ def run_analysis(args):
     summary = None
     usage = None
     rag_result = None
+    agent_result = None
 
     if args.summarize:
         from summarizer import summarize
@@ -49,9 +50,16 @@ def run_analysis(args):
         rag.ingest(text_for_rag)
         rag_result = rag.ask(args.ask)
 
+    if args.agent:
+        from agent_loop import Agent
+        from tools import build_registry
+        registry = build_registry(args.path)
+        agent = Agent(registry, max_iterations=5, file_path=args.path)
+        agent_result = agent.run(args.agent)
+
     analyzer = Analyzer(lines, top_n=args.top)
     stats = analyzer.analyze()
-    return stats, summary, usage, rag_result
+    return stats, summary, usage, rag_result, agent_result
 
 
 def format_text(stats, args):
@@ -67,7 +75,7 @@ def format_text(stats, args):
     return "\n".join(out)
 
 
-def format_json(stats, args, summary=None, usage=None, rag_result=None):
+def format_json(stats, args, summary=None, usage=None, rag_result=None, agent_result=None):
     data = {
         "path": args.path,
         "line_count": stats.line_count,
@@ -89,6 +97,22 @@ def format_json(stats, args, summary=None, usage=None, rag_result=None):
             "question": args.ask,
             "answer": rag_result["answer"],
             "sources": rag_result["sources"],
+        }
+    if agent_result:
+        data["agent"] = {
+            "question": args.agent,
+            "answer": agent_result.answer,
+            "iterations": agent_result.iterations,
+            "steps": [
+                {
+                    "iteration": s.iteration,
+                    "action": s.action,
+                    "params": s.params,
+                    "success": s.result.success if s.result else None,
+                    "error": s.result.error if s.result and not s.result.success else None,
+                }
+                for s in agent_result.steps
+            ],
         }
     return json.dumps(data, indent=2, ensure_ascii=False)
 
@@ -137,6 +161,28 @@ def format_rag_text(rag_result):
 
 
 
+def format_agent_text(agent_result, verbose=False):
+    out = []
+    out.append("\n=== agent answer ===")
+    out.append(agent_result.answer)
+    out.append(f"\n(iterations: {agent_result.iterations})")
+
+    if verbose and agent_result.steps:
+        out.append("\n=== agent reasoning ===")
+        for step in agent_result.steps:
+            out.append(f"\n[{step.iteration}] action: {step.action}")
+            if step.params:
+                out.append(f"    params: {step.params}")
+            if step.result:
+                if step.result.success:
+                    preview = step.result.output[:200].replace("\n", " ")
+                    out.append(f"    result: {preview}")
+                else:
+                    out.append(f"    error: {step.result.error}")
+    return "\n".join(out)
+
+
+
 
 
 
@@ -157,13 +203,17 @@ def main():
                         help="summarize the file content with an LLM")
     parser.add_argument("--ask", type=str, default=None,
                         help="ask a question about the file content")
+    parser.add_argument("--agent", type=str, default=None,
+                        help="use a multi-step agent to answer the question")
+    parser.add_argument("--verbose-agent", action="store_true",
+                        help="show the agent's reasoning steps")
     args = parser.parse_args()
 
     timer = nullcontext() if args.no_timing else timed_block("total")
 
     try:
         with timer:
-            stats, summary, usage, rag_result = run_analysis(args)
+            stats, summary, usage, rag_result, agent_result = run_analysis(args)
     except FileNotFoundError:
         print(f"error: file not found: {args.path}", file=sys.stderr)
         return 1
@@ -173,12 +223,11 @@ def main():
     except Exception as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-
     
     
     
     if args.format == "json":
-        print(format_json(stats, args, summary, usage, rag_result))
+        print(format_json(stats, args, summary, usage, rag_result, agent_result))
     else:
         print(format_text(stats, args))
         if summary:
@@ -187,6 +236,8 @@ def main():
             print(format_usage_text(usage))
         if rag_result:
             print(format_rag_text(rag_result))
+        if agent_result:
+            print(format_agent_text(agent_result, args.verbose_agent))
     return 0
 
 
