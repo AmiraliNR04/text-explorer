@@ -73,22 +73,38 @@ def parse_action(text: str) -> dict:
     raise AgentError(f"could not parse action from: {text[:200]!r}")
 
 
-class Agent:
-    """Multi-step agent that uses tools to answer questions."""
+import time
 
+class Agent:
     def __init__(self, registry: ToolRegistry, provider=None,
-                 max_iterations: int = 5, file_path: str = None):
+                 max_iterations: int = 5, file_path: str = None,
+                 timeout_seconds: float = 120.0):
         self.registry = registry
         self.provider = provider or get_provider()
         self.max_iterations = max_iterations
         self.file_path = file_path
+        self.timeout_seconds = timeout_seconds
 
     def run(self, question: str) -> AgentResult:
-        """Run the agent loop until final answer or max iterations."""
+        """Run the agent loop until final answer or max iterations/timeout."""
         tools_desc = self.registry.format_for_prompt()
         history: list[AgentStep] = []
+        start_time = time.time()
 
         for iteration in range(1, self.max_iterations + 1):
+            # Check timeout
+            elapsed = time.time() - start_time
+            if elapsed > self.timeout_seconds:
+                return AgentResult(
+                    answer=(
+                        f"Timeout after {elapsed:.1f}s "
+                        f"(limit: {self.timeout_seconds}s). "
+                        f"Tools used: {[s.action for s in history]}"
+                    ),
+                    steps=history,
+                    iterations=iteration - 1,
+                )
+
             prompt = self._build_prompt(question, tools_desc, history)
             try:
                 response = self.provider.complete(prompt, system=AGENT_SYSTEM)
@@ -98,7 +114,6 @@ class Agent:
             try:
                 action = parse_action(response.text)
             except AgentError as e:
-                # JSON invalid — ask the LLM to fix it, don't treat as final answer
                 history.append(AgentStep(
                     iteration=iteration,
                     action="__parse_error__",
@@ -119,7 +134,6 @@ class Agent:
                     iterations=iteration,
                 )
 
-            # Tool call
             params = action.get("params", {})
             result = self.registry.execute(action_name, **params)
             history.append(AgentStep(
@@ -135,7 +149,7 @@ class Agent:
         parts = [f"Available tools:\n\n{tools_desc}"]
         if self.file_path:
             parts.append(
-                f"\nThe document being analyzed is at this EXACT path: {self.file_path!r}\n"
+                f"\nThe document being analyzed is at this EXACT path: '{self.file_path}'\n"
                 f"Use this path when calling tools that need a 'path' parameter. "
                 f"Do NOT invent other paths.\n"
             )
