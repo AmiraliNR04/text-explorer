@@ -12,15 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
       - name: Install dependencies
         run: pip install -r requirements.txt
-
       - name: Run tests
         run: python -m pytest -v
 
@@ -29,13 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Build CLI Docker image
         run: docker build -f Dockerfile.cli -t text-explorer-cli:test .
-
       - name: Test CLI --help
         run: docker run --rm text-explorer-cli:test --help
-
       - name: Test CLI basic analysis
         run: |
           echo "hello world" > /tmp/sample.txt
@@ -47,10 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Build API Docker image
-      - run: docker build -t text-explorer-api:test .
-
+        run: docker build -t text-explorer-api:test .
       - name: Test API starts and responds
         run: |
           docker run -d --name api-test -p 8000:8000 text-explorer-api:test
