@@ -12,7 +12,6 @@ try_*.py
 .gitignore
 README.md
 LICENSE
-*.txt
 sample.*
 .vscode/
 .idea/
