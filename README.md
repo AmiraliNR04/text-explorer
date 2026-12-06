@@ -28,6 +28,23 @@ that picks its own tools.
 - **Usage tracking** — token count + cost per call
 - **Offline tests** — 68 tests, mocked, run in <3 seconds
 
+## Live Demo
+
+A live deployment of the API is running on Haio:
+
+**https://text-explorer-f46ccfa96272.sam.apps.haiocloud.com/docs**
+
+Try these endpoints directly from the Swagger UI:
+
+- `GET /health` — health check
+- `POST /analyze` — upload a text file, get stats
+- `POST /summarize` — upload a text file, get LLM summary
+- `POST /ask` — upload a file + question, get RAG answer with citations
+- `POST /agent` — upload a file + question, let the agent pick its own tools
+
+> **Note:** The demo uses a free-tier deployment. The first request after
+> a period of inactivity may take ~30 seconds to wake the container.
+
 ## Install
 
 ```bash
