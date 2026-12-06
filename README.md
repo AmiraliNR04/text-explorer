@@ -3,6 +3,8 @@
 A single-pass CLI text analyzer with **LLM summarization**,
 **RAG-powered Q&A**, and a **multi-step Agent** — all with cost tracking.
 
+> **🔗 Live Demo:** [https://text-explorer-f46ccfa96272.sam.apps.haiocloud.com/docs](https://text-explorer-f46ccfa96272.sam.apps.haiocloud.com/docs)
+
 ## Why
 
 Most text tools either:
