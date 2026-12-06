@@ -1,4 +1,4 @@
-name: Build Docker image
+name: Build and test
 
 on:
   push:
@@ -7,20 +7,53 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  test:
+    name: Run pytest
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Build Docker image
-        run: docker build -t text-explorer:test .
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Test --help
-        run: docker run --rm text-explorer:test --help
+      - name: Install dependencies
+        run: pip install -r requirements.txt
 
-      - name: Test basic analysis (no LLM)
+      - name: Run tests
+        run: python -m pytest -v
+
+  build-cli:
+    name: Build CLI image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build CLI Docker image
+        run: docker build -t text-explorer-cli:test .
+
+      - name: Test CLI --help
+        run: docker run --rm text-explorer-cli:test --help
+
+      - name: Test CLI basic analysis
         run: |
           echo "hello world" > /tmp/sample.txt
           echo "hello again" >> /tmp/sample.txt
-          docker run --rm -v /tmp:/data text-explorer:test /data/sample.txt --no-timing
+          docker run --rm -v /tmp:/data text-explorer-cli:test /data/sample.txt --no-timing
+
+  build-api:
+    name: Build API image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API Docker image
+        run: docker build -f Dockerfile.api -t text-explorer-api:test .
+
+      - name: Test API starts and responds
+        run: |
+          docker run -d --name api-test -p 8000:8000 text-explorer-api:test
+          sleep 5
+          curl -f http://127.0.0.1:8000/health || (docker logs api-test && exit 1)
+          docker stop api-test
